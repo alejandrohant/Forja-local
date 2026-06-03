@@ -5252,6 +5252,41 @@ async function ensureCloudHistoryReady(force = false) {
 
 
 
+
+function activateOnlyScreen(name) {
+  const screenMap = {
+    home: 'homeScreen',
+    history: 'historyScreen',
+    session: 'sessionScreen',
+    detail: 'detailScreen',
+    profile: 'profileScreen',
+    auth: 'authScreen'
+  };
+
+  const targetId = screenMap[name] || 'homeScreen';
+
+  document.querySelectorAll('.screen').forEach(screen => {
+    screen.classList.remove('active');
+  });
+
+  const target = document.getElementById(targetId);
+  if (target) target.classList.add('active');
+}
+
+function updateBottomNav(name) {
+  const navMap = {
+    home: 0,
+    history: 1,
+    profile: 2,
+    auth: 3
+  };
+
+  document.querySelectorAll('.nav-btn').forEach((button, index) => {
+    button.classList.toggle('active', navMap[name] === index);
+  });
+}
+
+
 function showScreen(name) {
   const goingToSession = name === 'session';
 
