@@ -1,4 +1,4 @@
-<!-- FORJA_BUILD: limpio-estructural-fondo-uniforme-2026-05-25 -->
+<!-- FORJA_BUILD: local-limpio-sin-supabase-2026-06-03 -->
 <!DOCTYPE html>
 
 <html lang="es">
@@ -1094,7 +1094,7 @@ let timerInterval = null;
 let timerEndTime = null;
 let timerPausedRemainingMs = null;
 let audioCtx = null;
-let cloudSessions = getSessionsLocal ? getSessionsLocal() : [];
+let localSessionsCache = getSessionsLocal ? getSessionsLocal() : [];
 let historyFilter = 'all';
 let profileProgressPanel = '';
 let editingSessionKey = null;
@@ -1161,9 +1161,9 @@ const DEFAULT_ROUTINES = [
 ];
 
 let ROUTINES = getRoutinesLocal();
-let routinesCloudLoaded = true;
-let routinesCloudSaveTimer = null;
-let routinesCloudSaveBusy = false;
+let routinesLocalLoaded = true;
+let routinesLocalSaveTimer = null;
+let routinesLocalSaveBusy = false;
 
 
 function cloneData(value) {
@@ -1211,7 +1211,7 @@ function saveRoutinesLocal() {
 }
 
 
-function routineToCloudRow(routine, index) {
+function routineToLocalRow(routine, index) {
   return {
     user_id: currentUser.id,
     id: String(routine.id || `rutina_${index + 1}`),
@@ -1226,7 +1226,7 @@ function routineToCloudRow(routine, index) {
   };
 }
 
-function cloudRowToRoutine(row) {
+function localRowToRoutine(row) {
   return {
     id: row.id,
     name: row.name || 'Rutina',
@@ -1237,35 +1237,35 @@ function cloudRowToRoutine(row) {
   };
 }
 
-async function loadCloudRoutines(bootstrapIfEmpty = true) {
+async function loadLocalRoutines(bootstrapIfEmpty = true) {
   ROUTINES = getRoutinesLocal();
-  routinesCloudLoaded = true;
+  routinesLocalLoaded = true;
   return ROUTINES;
 }
 
 
-async function saveAllRoutinesCloud() {
+async function saveAllRoutinesLocal() {
   cacheRoutinesLocal();
-  routinesCloudLoaded = true;
+  routinesLocalLoaded = true;
   return true;
 }
 
 
-function queueRoutinesCloudSave() {
+function queueRoutinesLocalSave() {
   cacheRoutinesLocal();
 }
 
 
-async function replaceCloudRoutines() {
+async function replaceLocalRoutines() {
   cacheRoutinesLocal();
-  routinesCloudLoaded = true;
+  routinesLocalLoaded = true;
   return true;
 }
 
 
 async function ensureRoutinesReady(force = false) {
   if (!Array.isArray(ROUTINES) || !ROUTINES.length || force) ROUTINES = getRoutinesLocal();
-  routinesCloudLoaded = true;
+  routinesLocalLoaded = true;
   return ROUTINES;
 }
 
@@ -1411,13 +1411,13 @@ function saveCurrentDraft() {
     localStorage.setItem(CURRENT_SESSION_KEY, JSON.stringify({
       owner: getDraftOwnerId(),
       savedAt: new Date().toISOString(),
-      session: stripCloudMeta(currentSession)
+      session: stripRuntimeMeta(currentSession)
     }));
   } catch (e) {
     console.warn('saveCurrentDraft', e);
   }
 
-  // Borrador local: evita tráfico a nube en cada captura.
+  // Borrador local: evita tráfico a servidor en cada captura.
 }
 
 function getCurrentDraft() {
@@ -1478,10 +1478,10 @@ function discardSavedSession() {
 
 window.addEventListener('beforeunload', () => saveCurrentDraft());
 
-function stripCloudMeta(session) {
+function stripRuntimeMeta(session) {
   if (!session) return session;
   const copy = JSON.parse(JSON.stringify(session));
-  delete copy._cloudId;
+  delete copy._runtimeId;
   delete copy.routine_name;
   delete copy.routine_id;
   return copy;
@@ -1497,7 +1497,7 @@ function normalizeSession(session) {
   copy.date = copy.date || session.date || copy.finishedAt || copy.createdAt || copy.startedAt || '';
   if (!copy.routineName || !copy.date || !Array.isArray(copy.exercises)) return null;
   copy.exercises = copy.exercises.map(ex => ({ ...ex, sets: Array.isArray(ex.sets) ? ex.sets : [] }));
-  delete copy._cloudId;
+  delete copy._runtimeId;
   delete copy.routine_name;
   delete copy.routine_id;
   return copy;
@@ -1528,7 +1528,7 @@ function getSessionStatus(session) {
   return String(s?.status || s?.sessionStatus || '').toLowerCase();
 }
 
-function isActiveCloudSession(session) {
+function isActiveLocalSession(session) {
   const s = normalizeSession(session);
   if (!s) return false;
   const status = getSessionStatus(s);
@@ -1536,7 +1536,7 @@ function isActiveCloudSession(session) {
 }
 
 function markActiveSession(session) {
-  const clean = stripCloudMeta(normalizeSession(session));
+  const clean = stripRuntimeMeta(normalizeSession(session));
   if (!clean) return null;
   clean.status = 'active';
   clean.inProgress = true;
@@ -1546,7 +1546,7 @@ function markActiveSession(session) {
 }
 
 function markFinishedSession(session) {
-  const clean = stripCloudMeta(normalizeSession(session));
+  const clean = stripRuntimeMeta(normalizeSession(session));
   if (!clean) return null;
   clean.status = 'finished';
   clean.inProgress = false;
@@ -1565,7 +1565,7 @@ function isValidHistorySession(session) {
 function scoreSessionForDedupe(session) {
   const s = normalizeSession(session);
   if (!s) return -1;
-  const finishedBonus = !isActiveCloudSession(s) ? 1000000 : 0;
+  const finishedBonus = !isActiveLocalSession(s) ? 1000000 : 0;
   const doneBonus = doneSetsCount(s) * 1000;
   const updated = Date.parse(s.finishedAt || s.updatedAt || s.date || 0) || 0;
   return finishedBonus + doneBonus + updated / 1000000000000;
@@ -1592,19 +1592,19 @@ function updateSessionCaches(session) {
   if (!clean) return;
 
   const existingLocal = getSessionsLocal();
-  cloudSessions = dedupeSessions([
+  localSessionsCache = dedupeSessions([
     clean,
-    ...(cloudSessions || []).filter(item => sessionKey(item) !== sessionKey(clean)),
+    ...(localSessionsCache || []).filter(item => sessionKey(item) !== sessionKey(clean)),
     ...existingLocal.filter(item => sessionKey(item) !== sessionKey(clean))
   ]);
-  cloudSessionsLoaded = true;
-  setSessionsLocal(cloudSessions);
+  localSessionsLoaded = true;
+  setSessionsLocal(localSessionsCache);
 }
 
 function removeSessionFromCaches(session) {
   const key = sessionKey(session);
   if (!key) return;
-  cloudSessions = dedupeSessions((cloudSessions || []).filter(item => sessionKey(item) !== key));
+  localSessionsCache = dedupeSessions((localSessionsCache || []).filter(item => sessionKey(item) !== key));
   setSessionsLocal(getSessionsLocal().filter(item => sessionKey(item) !== key));
 }
 
@@ -1619,7 +1619,7 @@ function readSessionsArrayFromStorageKey(key) {
 
 function setSessionsLocal(sessions) {
   /* Historial local oficial. */
-  localStorage.setItem('gymlog_sessions', JSON.stringify(dedupeSessions(sessions).map(stripCloudMeta)));
+  localStorage.setItem('gymlog_sessions', JSON.stringify(dedupeSessions(sessions).map(stripRuntimeMeta)));
 }
 
 function isSameSessionIdentity(a, b) {
@@ -1628,7 +1628,7 @@ function isSameSessionIdentity(a, b) {
 
 function shouldHideFromHistory(session) {
   /* Solo se oculta la sesión activa real de este dispositivo. */
-  if (!isActiveCloudSession(session)) return false;
+  if (!isActiveLocalSession(session)) return false;
   const live = currentSession || getActiveDraftSession();
   return !!live && isSameSessionIdentity(live, session);
 }
@@ -1650,27 +1650,17 @@ function getLastExerciseData(routineId, exerciseName) {
   return last.exercises.find(e => e.name === exerciseName) || null;
 }
 
-let currentSessionCloudTimer = null;
-let currentSessionCloudSaving = false;
-let currentSessionCloudSavePending = false;
+let currentSessionSaveTimer = null;
+let currentSessionLocalSaving = false;
+let currentSessionSavePending = false;
 let currentSessionRevision = 0;
-let cloudSessionsLoaded = true;
-let cloudHistoryRefreshPromise = null;
+let localSessionsLoaded = true;
+let localHistoryRefreshPromise = null;
 
 function markCurrentSessionChanged() {
   if (!currentSession) return;
   currentSessionRevision += 1;
   currentSession.updatedAt = new Date().toISOString();
-}
-
-function queueCurrentSessionCloudSave(immediate = false) {
-  // La sesión activa se guarda solo en localStorage.
-  // nube se toca al terminar, editar o eliminar una sesión.
-  return false;
-}
-
-async function saveActiveSessionToCloud() {
-  return false;
 }
 
 
@@ -1685,10 +1675,9 @@ async function saveSession(session) {
 }
 
 
-
 function makeSessionRef(session) {
   return {
-    cloudId: session?._cloudId || null,
+    runtimeId: session?._runtimeId || null,
     routineName: session?.routineName || '',
     date: session?.date || ''
   };
@@ -1707,8 +1696,8 @@ async function updateSavedSession(originalRef, updatedSession) {
 
   const previous = getSessionsLocal().filter(item => !sameSessionRef(item, originalRef));
   setSessionsLocal(dedupeSessions([cleanSession, ...previous]));
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
+  localSessionsCache = getSessionsLocal();
+  localSessionsLoaded = true;
   return true;
 }
 
@@ -1755,10 +1744,10 @@ async function editSavedSession(index) {
     return;
   }
 
-  const active = isActiveCloudSession(session);
+  const active = isActiveLocalSession(session);
   editingSessionKey = makeSessionRef(session);
-  currentSession = cloneData(stripCloudMeta(session));
-  currentSession._cloudId = session._cloudId || null;
+  currentSession = cloneData(stripRuntimeMeta(session));
+  currentSession._runtimeId = session._runtimeId || null;
   if (active) currentSession = markActiveSession(currentSession);
   currentSessionRevision = 0;
   clearCurrentDraft();
@@ -1832,7 +1821,7 @@ async function saveSessionDateChange(index) {
   const input = document.getElementById('sessionDateEditInput');
   if (!session || !input || !input.value) return;
 
-  const updated = cloneData(stripCloudMeta(session));
+  const updated = cloneData(stripRuntimeMeta(session));
   updated.date = fromDateInputValue(input.value, session.date);
 
   const ok = await updateSavedSession(makeSessionRef(session), updated);
@@ -2004,7 +1993,7 @@ async function handleProfilePhoto(event) {
     let profile = getProfileLocal();
     profile.photo = e.target.result;
 
-    // La foto se queda local para no subir ni descargar base64 desde nube.
+    // La foto se queda local para no subir ni descargar base64 desde servidor.
     saveProfileLocal(profile);
     await renderProfile();
     showToast('✅ Foto guardada');
@@ -2426,7 +2415,6 @@ async function getAccountDisplayName() {
 }
 
 
-
 let trainingSwipeStartY = 0;
 let trainingSwipeStartX = 0;
 let trainingSwipeStartedAtTop = false;
@@ -2461,15 +2449,15 @@ function setHistoryFilter(filterId) {
   renderHistory();
 }
 
-async function deleteActiveCloudSession(session) {
+async function deleteActiveLocalSession(session) {
   const s = normalizeSession(session);
-  if (!s || !isActiveCloudSession(s)) return;
+  if (!s || !isActiveLocalSession(s)) return;
   removeSessionFromCaches(s);
 }
 
 
 async function discardSession() {
-  if (editingSessionKey && !isActiveCloudSession(currentSession)) {
+  if (editingSessionKey && !isActiveLocalSession(currentSession)) {
     currentSession = null;
     editingSessionKey = null;
     clearCurrentDraft();
@@ -2479,7 +2467,7 @@ async function discardSession() {
   }
 
   if (confirm('¿Descartar entrenamiento?')) {
-    await deleteActiveCloudSession(currentSession);
+    await deleteActiveLocalSession(currentSession);
     currentSession = null;
     editingSessionKey = null;
     clearCurrentDraft();
@@ -2896,9 +2884,9 @@ async function finishSession() {
     return;
   }
 
-  clearTimeout(currentSessionCloudTimer);
-  currentSessionCloudTimer = null;
-  currentSessionCloudSavePending = false;
+  clearTimeout(currentSessionSaveTimer);
+  currentSessionSaveTimer = null;
+  currentSessionSavePending = false;
 
   const wasEditing = !!editingSessionKey;
   const finishedSession = markFinishedSession(currentSession);
@@ -2975,8 +2963,8 @@ function openSessionActions(index) {
       <div class="action-sheet-title">${escapeHtml(session.routineName)}</div>
       <div class="action-sheet-sub">${formatDateFull(new Date(session.date))}</div>
       <div class="action-sheet-grid">
-        ${isActiveCloudSession(session) ? `<button class="mini-btn primary" onclick="closeSessionActions(); editSavedSession(${index});">Continuar</button>` : `<button class="mini-btn primary" onclick="closeSessionActions(); showDetail(${index});">Ver detalle</button>`}
-        <button class="mini-btn" onclick="closeSessionActions(); editSavedSession(${index});">${isActiveCloudSession(session) ? 'Abrir' : 'Editar'}</button>
+        ${isActiveLocalSession(session) ? `<button class="mini-btn primary" onclick="closeSessionActions(); editSavedSession(${index});">Continuar</button>` : `<button class="mini-btn primary" onclick="closeSessionActions(); showDetail(${index});">Ver detalle</button>`}
+        <button class="mini-btn" onclick="closeSessionActions(); editSavedSession(${index});">${isActiveLocalSession(session) ? 'Abrir' : 'Editar'}</button>
         <button class="mini-btn" onclick="closeSessionActions(); changeSavedSessionDate(${index});">Cambiar fecha</button>
         <button class="mini-btn" onclick="closeSessionActions(); openShareMenu(${index});">Compartir / copiar</button>
         <button class="mini-btn danger" onclick="closeSessionActions(); deleteSession(${index});">Eliminar</button>
@@ -3001,7 +2989,6 @@ async function deleteSession(index) {
   renderHistory();
   showToast('🗑️ Sesión eliminada');
 }
-
 
 
 function showDetail(index) {
@@ -3565,7 +3552,7 @@ function openSocialImageBuilder(source) {
 
   closeSocialImageBuilder();
 
-  forjaSocialImageSession = cloneData(stripCloudMeta(session));
+  forjaSocialImageSession = cloneData(stripRuntimeMeta(session));
   forjaSocialImageFile = null;
 
   const overlay = document.createElement('div');
@@ -3870,7 +3857,7 @@ function exportSessions() {
     return;
   }
 
-  const dataStr = JSON.stringify(sessions.map(stripCloudMeta), null, 2);
+  const dataStr = JSON.stringify(sessions.map(stripRuntimeMeta), null, 2);
   const blob = new Blob([dataStr], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
 
@@ -3903,7 +3890,7 @@ function exportSessionsCsv() {
   }
 
   const rows = [['fecha','rutina','ejercicio','serie','peso_lb','repeticiones','volumen_lb','sustituye_a','notas']];
-  sessions.map(stripCloudMeta).forEach(session => {
+  sessions.map(stripRuntimeMeta).forEach(session => {
     session.exercises.forEach(ex => {
       ex.sets.forEach((set, index) => {
         if (!set.done && !set.weight && !set.reps) return;
@@ -5075,7 +5062,7 @@ renderTimer();
 restartTimerInterval();
 
 
-// Autenticación e historial nube
+// Modo local y respaldos
 let authBootDone = false;
 let authBusy = false;
 
@@ -5136,8 +5123,8 @@ function importForjaBackup(event) {
       }
       if (sessions.length) {
         setSessionsLocal(dedupeSessions([...sessions, ...getSessionsLocal()]));
-        cloudSessions = getSessionsLocal();
-        cloudSessionsLoaded = true;
+        localSessionsCache = getSessionsLocal();
+        localSessionsLoaded = true;
       }
       if (profile) saveProfileLocal({ ...getDefaultProfile(), ...profile });
 
@@ -5166,8 +5153,8 @@ function renderAuthLoggedOut(statusText = 'FORJA funciona localmente en este dis
 
 function renderAuthLoggedIn(statusText = 'Datos guardados solo en este dispositivo.') {
   currentUser = LOCAL_USER;
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
+  localSessionsCache = getSessionsLocal();
+  localSessionsLoaded = true;
   const panel = document.getElementById('authPanel');
   if (!panel) return;
   const sessionsCount = getSessionsLocal().length;
@@ -5187,7 +5174,7 @@ function renderAuthLoggedIn(statusText = 'Datos guardados solo en este dispositi
       </div>
       <div class="profile-note">
         <div class="profile-note-title">Almacenamiento</div>
-        <div>Sin nube, sin cuenta y sin nube. El historial, perfil y rutinas se guardan en el almacenamiento local de este iPhone.</div>
+        <div>Sin servidor y sin cuenta. El historial, perfil y rutinas se guardan en el almacenamiento local de este dispositivo.</div>
       </div>
       <div class="profile-actions">
         <button class="ghost-btn" onclick="downloadForjaBackup()">Exportar respaldo JSON</button>
@@ -5212,9 +5199,9 @@ async function renderAuthStatus() {
 
 async function afterLogin(user = LOCAL_USER) {
   currentUser = LOCAL_USER;
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
-  routinesCloudLoaded = true;
+  localSessionsCache = getSessionsLocal();
+  localSessionsLoaded = true;
+  routinesLocalLoaded = true;
   setAuthLocked(false);
   renderAuthLoggedIn();
   await ensureRoutinesReady(false);
@@ -5244,13 +5231,11 @@ window.signOut = signOut;
 window.downloadForjaBackup = downloadForjaBackup;
 window.importForjaBackup = importForjaBackup;
 
-async function ensureCloudHistoryReady(force = false) {
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
-  return cloudSessions;
+async function ensureLocalHistoryReady(force = false) {
+  localSessionsCache = getSessionsLocal();
+  localSessionsLoaded = true;
+  return localSessionsCache;
 }
-
-
 
 
 function activateOnlyScreen(name) {
@@ -5327,8 +5312,8 @@ function showScreen(name) {
 
 async function initApp() {
   currentUser = LOCAL_USER;
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
+  localSessionsCache = getSessionsLocal();
+  localSessionsLoaded = true;
   authBootDone = true;
   setAuthLocked(false);
   await ensureRoutinesReady(false);
@@ -5340,11 +5325,10 @@ async function initApp() {
 }
 
 
+// Modo local: no hay login, listener remoto ni restauración desde servidor.
 
-// Modo local: no hay listener de sesión ni restauración de nube.
 
-
-// Recuperación local y fuente nube completa
+// Recuperación local de sesiones
 function forjaLooksLikeSession(obj) {
   return !!obj && typeof obj === 'object' && !Array.isArray(obj) &&
     (obj.routineName || obj.routine_name || obj.name) &&
@@ -5379,7 +5363,7 @@ function getAllRecoverableLocalSessions() {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i) || '';
       if (!/session|history|forja|gymlog/i.test(key)) continue;
-      if (/current|timer|routine|profile|auth|nube/i.test(key)) continue;
+      if (/current|timer|routine|profile|auth|servidor/i.test(key)) continue;
       try { forjaCollectSessionsDeep(JSON.parse(localStorage.getItem(key) || 'null'), found); } catch {}
     }
   } catch (error) {
@@ -5392,47 +5376,10 @@ function getSessionsLocal() {
   return dedupeSessions(readSessionsArrayFromStorageKey('gymlog_sessions'));
 }
 
-function getLegacyLocalSessionsForCloudMigration() {
-  return dedupeSessions(getAllRecoverableLocalSessions());
-}
-
-
-async function forjaFetchSessionRows(limit = 120) {
-  return [];
-}
-
-async function forjaFetchSessionIdentityRows() {
-  return [];
-}
-
-async function loadCloudSessions(limit = 120) {
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
-  return cloudSessions;
-}
-
-async function refreshCloudHistory(force = false) {
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
-  return cloudSessions;
-}
-
-function getMigrationKey() {
-  return 'forja_local_mode';
-}
-
-async function syncLocalSessionsToCloudOnce() {
-  return true;
-}
-
-async function syncLocalSessionsToCloud() {
-  return true;
-}
-
 
 function getSessions() {
-  cloudSessions = getSessionsLocal();
-  cloudSessionsLoaded = true;
+  localSessionsCache = getSessionsLocal();
+  localSessionsLoaded = true;
   return dedupeSessions(getSessionsLocal()).filter(s => !shouldHideFromHistory(s));
 }
 
@@ -5784,7 +5731,7 @@ function renderHistory() {
 
     ${visibleSessions.map((s) => {
     const i = sessions.findIndex(item => sessionKey(item) === sessionKey(s));
-    const active = isActiveCloudSession(s);
+    const active = isActiveLocalSession(s);
     const exercises = Array.isArray(s.exercises) ? s.exercises : [];
     const doneSets = exercises.reduce((acc, ex) => acc + ((ex.sets || []).filter(st => st.done).length), 0);
     const volume = exercises.reduce((acc, ex) => acc + ((ex.sets || []).reduce((a, st) => a + (parseFloat(st.weight) || 0) * (parseFloat(st.reps) || 0), 0)), 0);
